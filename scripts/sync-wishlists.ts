@@ -343,7 +343,7 @@ async function syncWishlist(
     }
   }
 
-  // 8. Update metadata for existing cards (never touch user settings)
+  // 8. Update metadata and wishlist-driven settings for existing cards
   for (const bpId of toUpdate) {
     const resolved = resolvedItems.get(bpId);
     const dbCard = dbCardMap.get(bpId);
@@ -355,6 +355,9 @@ async function syncWishlist(
         card_name: resolved.blueprint.name,
         image_url: resolved.blueprint.image_url,
         expansion_id: resolved.expansionId,
+        condition_required: resolved.item.condition || null,
+        language_required: resolved.item.language,
+        foil_required: normaliseFoil(resolved.item.foil),
         updated_at: new Date().toISOString(),
       })
       .eq('id', dbCard.id);
