@@ -91,21 +91,57 @@ async function fetchWishlist(token: string, wishlistId: string): Promise<Wishlis
   return fetchJson<Wishlist>(`${CARDTRADER_API_BASE}/wishlists/${wishlistId}`, token);
 }
 
+// Collector numbers are NOT unique within a CardTrader expansion: promo sets in
+// particular reuse the same number across many different cards. So a collector
+// number maps to a LIST of blueprints, and the specific card is disambiguated
+// later by name (see resolveBlueprint). Keying by collector number alone would
+// silently drop all-but-one blueprint per number.
 async function fetchBlueprintsForExpansion(
   token: string,
   expansionId: number,
-): Promise<Map<string, Blueprint>> {
+): Promise<Map<string, Blueprint[]>> {
   const blueprints = await fetchJson<Blueprint[]>(
     `${CARDTRADER_API_BASE}/blueprints/export?expansion_id=${expansionId}`,
     token,
   );
-  const map = new Map<string, Blueprint>();
+  const map = new Map<string, Blueprint[]>();
   for (const bp of blueprints) {
-    if (bp.fixed_properties?.collector_number) {
-      map.set(bp.fixed_properties.collector_number, bp);
+    const collectorNumber = bp.fixed_properties?.collector_number;
+    if (collectorNumber) {
+      const list = map.get(collectorNumber);
+      if (list) {
+        list.push(bp);
+      } else {
+        map.set(collectorNumber, [bp]);
+      }
     }
   }
   return map;
+}
+
+// CardTrader wishlist items identify a card by `meta_name`, a slug derived from
+// the blueprint name (e.g. "Zack Fair" -> "zack-fair"). Slugify a blueprint name
+// the same way so we can match an item to the correct blueprint when several
+// share a collector number.
+function slugifyName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+// Pick the blueprint for a wishlist item from the candidates sharing its
+// collector number. A single candidate is returned as-is (preserving the prior
+// collector-number-only behaviour); with several, the one whose name slugifies
+// to the item's `meta_name` wins. Returns undefined when no candidate matches,
+// so an ambiguous item is skipped rather than bound to the wrong card.
+function resolveBlueprint(
+  candidates: Blueprint[] | undefined,
+  item: WishlistItem,
+): Blueprint | undefined {
+  if (!candidates || candidates.length === 0) return undefined;
+  if (candidates.length === 1) return candidates[0];
+  return candidates.find((bp) => slugifyName(bp.name) === item.meta_name);
 }
 
 async function fetchMarketplaceProducts(
@@ -179,7 +215,7 @@ async function syncWishlist(
   }
 
   // For each unique expansion: check cache first, then API
-  const blueprintLookup = new Map<string, Map<string, Blueprint>>();
+  const blueprintLookup = new Map<string, Map<string, Blueprint[]>>();
   const expansionIdLookup = new Map<string, number>();
 
   const uniqueExpansionCodes = Array.from(itemsByExpansion.keys());
@@ -197,49 +233,58 @@ async function syncWishlist(
         .select('*')
         .eq('expansion_id', expansion.id);
 
-      let bpMap: Map<string, Blueprint> | undefined;
+      let bpMap: Map<string, Blueprint[]> | undefined;
 
       if (cachedBlueprints && cachedBlueprints.length > 0) {
-        bpMap = new Map<string, Blueprint>();
+        bpMap = new Map<string, Blueprint[]>();
         for (const bp of cachedBlueprints) {
           if (bp.collector_number) {
-            bpMap.set(bp.collector_number, {
+            const blueprint = {
               id: bp.id,
               name: bp.name,
               game_id: bp.game_id,
               fixed_properties: { collector_number: bp.collector_number },
               image_url: bp.image_url,
               scryfall_id: bp.scryfall_id ?? '',
-            } as Blueprint);
+            } as Blueprint;
+            const list = bpMap.get(bp.collector_number);
+            if (list) {
+              list.push(blueprint);
+            } else {
+              bpMap.set(bp.collector_number, [blueprint]);
+            }
           }
         }
       }
 
       // The cache may be partial/stale: it can hold some blueprints for this
-      // expansion but not the specific collector numbers this wishlist needs
-      // (e.g. a card added after the expansion was first cached). If any
-      // requested collector number is missing, refetch the full expansion from
-      // the API rather than silently dropping the card.
-      const requestedNumbers = (itemsByExpansion.get(code) ?? []).map(
-        (i) => i.collector_number,
-      );
-      const cacheMissing = !bpMap || requestedNumbers.some((n) => !bpMap?.has(n));
+      // expansion but not the specific card this wishlist needs (e.g. a card
+      // added after the expansion was first cached, or a cache written by an
+      // older version that deduped by collector number). If any requested item
+      // cannot be resolved to a blueprint, refetch the full expansion from the
+      // API rather than silently dropping — or mismatching — the card.
+      const requestedItems = itemsByExpansion.get(code) ?? [];
+      const cacheMissing =
+        !bpMap ||
+        requestedItems.some((item) => !resolveBlueprint(bpMap?.get(item.collector_number), item));
 
       if (cacheMissing) {
         bpMap = await fetchBlueprintsForExpansion(apiToken, expansion.id);
         dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-blueprints-${code}`, bpMap);
 
         // Cache newly fetched blueprints
-        const bpRows = Array.from(bpMap.values()).map((bp) => ({
-          id: bp.id,
-          expansion_id: expansion.id,
-          name: bp.name,
-          game_id: bp.game_id,
-          collector_number: bp.fixed_properties?.collector_number ?? null,
-          image_url: bp.image_url,
-          scryfall_id: bp.scryfall_id,
-          fetched_at: new Date().toISOString(),
-        }));
+        const bpRows = Array.from(bpMap.values())
+          .flat()
+          .map((bp) => ({
+            id: bp.id,
+            expansion_id: expansion.id,
+            name: bp.name,
+            game_id: bp.game_id,
+            collector_number: bp.fixed_properties?.collector_number ?? null,
+            image_url: bp.image_url,
+            scryfall_id: bp.scryfall_id,
+            fetched_at: new Date().toISOString(),
+          }));
         if (bpRows.length > 0 && !DRY_RUN) {
           await supabase.from('ct_blueprints').upsert(bpRows, { onConflict: 'id' });
         }
@@ -259,7 +304,7 @@ async function syncWishlist(
     if (!expansion) continue;
 
     const bpMap = blueprintLookup.get(item.expansion_code);
-    const blueprint = bpMap?.get(item.collector_number);
+    const blueprint = resolveBlueprint(bpMap?.get(item.collector_number), item);
     if (!blueprint) continue;
 
     resolvedItems.set(blueprint.id, {
