@@ -197,7 +197,7 @@ async function syncWishlist(
         .select('*')
         .eq('expansion_id', expansion.id);
 
-      let bpMap: Map<string, Blueprint>;
+      let bpMap: Map<string, Blueprint> | undefined;
 
       if (cachedBlueprints && cachedBlueprints.length > 0) {
         bpMap = new Map<string, Blueprint>();
@@ -213,7 +213,19 @@ async function syncWishlist(
             } as Blueprint);
           }
         }
-      } else {
+      }
+
+      // The cache may be partial/stale: it can hold some blueprints for this
+      // expansion but not the specific collector numbers this wishlist needs
+      // (e.g. a card added after the expansion was first cached). If any
+      // requested collector number is missing, refetch the full expansion from
+      // the API rather than silently dropping the card.
+      const requestedNumbers = (itemsByExpansion.get(code) ?? []).map(
+        (i) => i.collector_number,
+      );
+      const cacheMissing = !bpMap || requestedNumbers.some((n) => !bpMap?.has(n));
+
+      if (cacheMissing) {
         bpMap = await fetchBlueprintsForExpansion(apiToken, expansion.id);
         dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-blueprints-${code}`, bpMap);
 
