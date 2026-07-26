@@ -4,7 +4,7 @@ import { PriceChart } from '../components/PriceChart';
 import { formatEur, PriceChange } from '../components/PriceDisplay';
 import { RuleEditor } from '../components/RuleEditor';
 import type { MonitoredCardWithPrice } from '../lib/cardtrader-types';
-import { languageToFlag } from '../lib/cardtrader-utils';
+import { getRetentionDays, languageToFlag } from '../lib/cardtrader-utils';
 import { supabase } from '../lib/supabase';
 
 export function CardDetailPage() {
@@ -47,13 +47,17 @@ export function CardDetailPage() {
         return;
       }
 
-      // Fetch recent price snapshots (extra rows to ensure 30 unique days)
+      // Fetch snapshots within the card's retention window. Filtering by date
+      // (not a row cap) ensures every day is represented even when snapshots are
+      // recorded many times per day (hourly fetches).
+      const retentionDays = getRetentionDays(cardData.retention_days);
+      const windowStart = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
       const { data: priceData } = await supabase
         .from('price_snapshots')
         .select('price_cents, recorded_at')
         .eq('monitored_card_id', id)
-        .order('recorded_at', { ascending: false })
-        .limit(100);
+        .gte('recorded_at', windowStart)
+        .order('recorded_at', { ascending: false });
 
       // Deduplicate: keep only the most recent snapshot per day
       const byDay = new Map<string, { price_cents: number; recorded_at: string }>();
@@ -63,7 +67,7 @@ export function CardDetailPage() {
           byDay.set(day, snap);
         }
       }
-      const snapshots = Array.from(byDay.values()).slice(0, 30);
+      const snapshots = Array.from(byDay.values()).slice(0, retentionDays);
       setPriceHistory(snapshots);
 
       const merged: MonitoredCardWithPrice = {
