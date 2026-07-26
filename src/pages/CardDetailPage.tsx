@@ -318,18 +318,18 @@ export function CardDetailPage() {
                     baselinePriceCents={card.baseline_price_cents}
                     rules={card.notification_rule}
                   />
-                  <div className="mt-3 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={handleSetBaseline}
-                      disabled={settingBaseline || card.latest_price_cents === null}
-                      className="rounded-md bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-600 disabled:opacity-50"
-                    >
-                      {settingBaseline ? 'Saving...' : 'Set current as Baseline'}
-                    </button>
-                  </div>
                 </div>
               )}
+              <div className="mt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSetBaseline}
+                  disabled={settingBaseline || card.latest_price_cents === null}
+                  className="rounded-md bg-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-600 disabled:opacity-50"
+                >
+                  {settingBaseline ? 'Saving...' : 'Set current as Baseline'}
+                </button>
+              </div>
             </div>
           </section>
 
