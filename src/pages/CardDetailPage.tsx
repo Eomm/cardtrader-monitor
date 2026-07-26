@@ -273,9 +273,7 @@ export function CardDetailPage() {
                     rel="noopener noreferrer"
                     className="block text-lg font-bold text-blue-500 underline decoration-blue-500/30 transition-colors hover:text-blue-400"
                   >
-                    {card.latest_price_cents !== null
-                      ? formatEur(card.latest_price_cents)
-                      : '---'}
+                    {card.latest_price_cents !== null ? formatEur(card.latest_price_cents) : '---'}
                   </a>
                 </div>
                 <div>
