@@ -267,18 +267,16 @@ export function CardDetailPage() {
               <div className="flex flex-wrap items-baseline gap-4">
                 <div>
                   <span className="text-xs text-slate-500">Current</span>
-                  {card.latest_price_cents !== null ? (
-                    <a
-                      href={`https://www.cardtrader.com/it/cards/${card.blueprint_id}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="block text-lg font-bold text-blue-500 underline decoration-blue-500/30 transition-colors hover:text-blue-400"
-                    >
-                      {formatEur(card.latest_price_cents)}
-                    </a>
-                  ) : (
-                    <p className="text-lg font-bold text-slate-500">---</p>
-                  )}
+                  <a
+                    href={`https://www.cardtrader.com/it/cards/${card.blueprint_id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-lg font-bold text-blue-500 underline decoration-blue-500/30 transition-colors hover:text-blue-400"
+                  >
+                    {card.latest_price_cents !== null
+                      ? formatEur(card.latest_price_cents)
+                      : '---'}
+                  </a>
                 </div>
                 <div>
                   <span className="text-xs text-slate-500">Baseline</span>
