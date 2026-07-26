@@ -89,6 +89,22 @@ The frontend is a static SPA hosted on GitHub Pages that talks directly to Supab
 | `deploy` | On push to main | Builds and deploys frontend to GitHub Pages |
 | `ci` | On push/PR | Runs lint, type check, and tests |
 
+## Database Function Grants
+
+Functions in the `public` schema are locked down so that only the intended callers can invoke them via PostgREST RPC.
+
+| Function | Security | anon | authenticated | service_role | Notes |
+|---|---|---|---|---|---|
+| `get_api_token(uuid)` | DEFINER | revoked | revoked | granted | Edge Functions / service role only — takes arbitrary `target_user_id`, no `auth.uid()` scoping |
+| `save_api_token(text)` | INVOKER | revoked | granted | granted | Self-scoped via `WHERE id = auth.uid()`, enforced by RLS |
+| `has_api_token()` | INVOKER | revoked | granted | granted | Self-scoped via `WHERE id = auth.uid()`, enforced by RLS |
+| `remove_api_token()` | INVOKER | revoked | granted | granted | Self-scoped via `WHERE id = auth.uid()`, enforced by RLS |
+| `cleanup_expired_data()` | DEFINER | revoked | revoked | granted | Cron / service role only |
+| `handle_new_user()` | DEFINER | revoked | revoked | granted | Trigger function — fires on `auth.users` INSERT; direct RPC would fail (`NEW` undefined) |
+| `set_updated_at()` | INVOKER | granted | granted | granted | Trigger function — no RPC risk |
+
+When adding a new `SECURITY DEFINER` function, default to revoking from `anon, public, authenticated` and grant back only the roles that genuinely need RPC access.
+
 ## License
 
 MIT
