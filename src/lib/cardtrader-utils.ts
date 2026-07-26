@@ -160,6 +160,7 @@ const LANGUAGE_TO_COUNTRY: Record<string, string> = {
   es: 'ES',
   pt: 'PT',
   ja: 'JP',
+  jp: 'JP',
   ko: 'KR',
   zh: 'CN',
   ru: 'RU',
