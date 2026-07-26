@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { DRY_RUN } from './lib/debug.ts';
 
 export async function main(): Promise<void> {
   const startTime = Date.now();
@@ -16,6 +17,11 @@ export async function main(): Promise<void> {
   const supabase = createClient(supabaseUrl, supabaseKey, {
     db: { schema: 'public' },
   });
+
+  if (DRY_RUN) {
+    console.log('[dry-run] would run cleanup_expired_data (no rows deleted)');
+    return;
+  }
 
   const { data, error } = await supabase.rpc('cleanup_expired_data');
 

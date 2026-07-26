@@ -6,6 +6,7 @@ import {
   mapBlueprintToCard,
   processBatches,
 } from '../src/lib/cardtrader-utils.ts';
+import { DRY_RUN, dumpJson, getScope } from './lib/debug.ts';
 
 const CARDTRADER_API_BASE = 'https://api.cardtrader.com/api/v2';
 
@@ -137,6 +138,7 @@ async function syncWishlist(
 ): Promise<SyncResult> {
   // 1. Fetch current wishlist from CardTrader API
   const ctWishlist = await fetchWishlist(apiToken, String(wishlist.cardtrader_wishlist_id));
+  dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-ct-response`, ctWishlist);
 
   // 2. Get current DB cards for this wishlist
   const { data: dbCardRows, error: dbError } = await supabase
@@ -152,6 +154,7 @@ async function syncWishlist(
 
   // 3. Resolve wishlist items to blueprint IDs
   const expansionMap = await fetchExpansions(apiToken);
+  dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-expansions`, expansionMap);
 
   // Cache expansions
   const expansionRows = Array.from(expansionMap.values()).map((exp) => ({
@@ -161,7 +164,7 @@ async function syncWishlist(
     name: exp.name,
     fetched_at: new Date().toISOString(),
   }));
-  if (expansionRows.length > 0) {
+  if (expansionRows.length > 0 && !DRY_RUN) {
     await supabase.from('ct_expansions').upsert(expansionRows, { onConflict: 'id' });
   }
 
@@ -212,6 +215,7 @@ async function syncWishlist(
         }
       } else {
         bpMap = await fetchBlueprintsForExpansion(apiToken, expansion.id);
+        dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-blueprints-${code}`, bpMap);
 
         // Cache newly fetched blueprints
         const bpRows = Array.from(bpMap.values()).map((bp) => ({
@@ -224,7 +228,7 @@ async function syncWishlist(
           scryfall_id: bp.scryfall_id,
           fetched_at: new Date().toISOString(),
         }));
-        if (bpRows.length > 0) {
+        if (bpRows.length > 0 && !DRY_RUN) {
           await supabase.from('ct_blueprints').upsert(bpRows, { onConflict: 'id' });
         }
       }
@@ -280,6 +284,20 @@ async function syncWishlist(
     if (dbCardMap.has(bpId)) {
       toUpdate.push(bpId);
     }
+  }
+
+  dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-resolved-diff`, {
+    resolvedItems,
+    toAdd,
+    toRemoveIds,
+    toUpdate,
+  });
+
+  if (DRY_RUN) {
+    console.log(
+      `[dry-run] wishlist "${wishlist.name}": would add ${toAdd.length}, remove ${toRemoveIds.length}, update ${toUpdate.length}`,
+    );
+    return { added: toAdd.length, removed: toRemoveIds.length, updated: toUpdate.length };
   }
 
   // 6. Add new cards (with baseline price fetch)
@@ -408,9 +426,26 @@ export async function main(): Promise<void> {
     return;
   }
 
+  // Debug scope filters: limit to a single wishlist and/or user
+  const onlyWishlist = getScope('WISHLIST_ID');
+  const onlyUser = getScope('USER_ID');
+  const scopedWishlists = (wishlists as WishlistRow[]).filter(
+    (wl) =>
+      (!onlyWishlist || String(wl.cardtrader_wishlist_id) === onlyWishlist) &&
+      (!onlyUser || wl.user_id === onlyUser),
+  );
+
+  if (scopedWishlists.length === 0) {
+    console.log('No wishlists match the requested scope');
+    return;
+  }
+  if (onlyWishlist || onlyUser) {
+    console.log(`Scoped to ${scopedWishlists.length} wishlist(s)`);
+  }
+
   // 2. Group wishlists by user_id
   const wishlistsByUser = new Map<string, WishlistRow[]>();
-  for (const wl of wishlists) {
+  for (const wl of scopedWishlists) {
     const row = wl as WishlistRow;
     if (!wishlistsByUser.has(row.user_id)) {
       wishlistsByUser.set(row.user_id, []);

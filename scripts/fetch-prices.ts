@@ -18,6 +18,7 @@ import {
   shouldNotifyFixedPrice,
   type ThresholdAlert,
 } from '../src/lib/telegram-utils.ts';
+import { DRY_RUN, dumpJson, getScope } from './lib/debug.ts';
 
 const CARDTRADER_API_BASE = 'https://api.cardtrader.com/api/v2';
 
@@ -167,7 +168,7 @@ export async function main(): Promise<void> {
   }
 
   // Flatten the join result to get user_id and telegram_chat_id at the top level
-  const cards: MonitoredCardRow[] = activeCards.map((row: Record<string, unknown>) => {
+  const allCards: MonitoredCardRow[] = activeCards.map((row: Record<string, unknown>) => {
     const wishlists = row.wishlists as {
       user_id: string;
       profiles: { telegram_chat_id: number | null } | null;
@@ -187,6 +188,23 @@ export async function main(): Promise<void> {
       telegram_chat_id: wishlists?.profiles?.telegram_chat_id ?? null,
     };
   });
+
+  // Debug scope filters: limit to a single blueprint and/or user
+  const onlyBlueprint = getScope('BLUEPRINT_ID');
+  const onlyUser = getScope('USER_ID');
+  const cards = allCards.filter(
+    (c) =>
+      (!onlyBlueprint || String(c.blueprint_id) === onlyBlueprint) &&
+      (!onlyUser || c.user_id === onlyUser),
+  );
+
+  if (cards.length === 0) {
+    console.log('No active cards match the requested scope');
+    return;
+  }
+  if (onlyBlueprint || onlyUser) {
+    console.log(`Scoped to ${cards.length} card(s) (from ${allCards.length})`);
+  }
 
   // 3. Deduplicate by blueprint_id and group cards
   const uniqueBlueprintIds = deduplicateBlueprintIds(cards);
@@ -264,6 +282,7 @@ export async function main(): Promise<void> {
   );
 
   const fetchResults = allBatchResults.flat();
+  dumpJson('marketplace-fetch-results', fetchResults);
 
   // Build a map of blueprint_id -> fetch result
   const resultsByBlueprint: Map<number, FetchResult> = new Map();
@@ -316,13 +335,17 @@ export async function main(): Promise<void> {
     });
   }
 
-  if (snapshots.length > 0) {
+  dumpJson('price-snapshots', snapshots);
+
+  if (snapshots.length > 0 && !DRY_RUN) {
     const { error: insertError } = await supabase.from('price_snapshots').insert(snapshots);
 
     if (insertError) {
       console.error('Failed to insert price snapshots:', insertError.message);
       process.exit(1);
     }
+  } else if (DRY_RUN) {
+    console.log(`[dry-run] would insert ${snapshots.length} price snapshot(s)`);
   }
 
   // 7. Check for Telegram bot token
@@ -444,11 +467,21 @@ export async function main(): Promise<void> {
       }
     }
 
+    dumpJson('alerts-by-chat', alertsByChat);
+
     // 10. Send Telegram messages grouped by user
     const allSentAlerts: Array<AlertWithCardId & { telegramMessageId: string | null }> = [];
 
     for (const [chatId, alerts] of alertsByChat) {
       const message = formatAlertMessage(alerts);
+
+      if (DRY_RUN) {
+        console.log(
+          `[dry-run] would send to chat ${chatId} (${alerts.length} alert(s)):\n${message}`,
+        );
+        notifiedCardCount += alerts.length;
+        continue;
+      }
 
       // Split long messages into chunks
       const chunks: string[] = [];
