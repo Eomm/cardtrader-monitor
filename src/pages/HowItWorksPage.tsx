@@ -146,9 +146,10 @@ export function HowItWorksPage() {
             <h2 className="mb-3 text-xl font-semibold text-slate-100">Current limits</h2>
             <div className="space-y-3 text-sm leading-relaxed text-slate-400">
               <p>
-                Each user can import a maximum of{' '}
-                <strong className="text-slate-100">2 wishlists</strong>. There is no limit on the
-                number of cards per wishlist.
+                By default, each user can import up to{' '}
+                <strong className="text-slate-100">2 wishlists</strong> with up to{' '}
+                <strong className="text-slate-100">50 cards</strong> each. Wishlists over the card
+                limit are rejected on import; cards added later beyond the limit are ignored.
               </p>
               <p>
                 This is an <strong className="text-slate-100">invite-only</strong> service -- it is
