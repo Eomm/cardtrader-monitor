@@ -12,6 +12,10 @@ import {
 } from '../_shared/cardtrader-api.ts';
 import { corsHeaders, handleCors } from '../_shared/cors.ts';
 
+// Fallback quotas when the user has no user_quotas row (mirrors column defaults)
+const DEFAULT_MAX_WISHLISTS = 2;
+const DEFAULT_MAX_CARDS_PER_WISHLIST = 50;
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -128,8 +132,27 @@ Deno.serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
-    // 3b. Check wishlist count limit (max 2 per user)
+    // 3b. Load user quota and check wishlist count limit
     // -----------------------------------------------------------------------
+    const { data: quotaRow, error: quotaError } = await supabaseAdmin
+      .from('user_quotas')
+      .select('max_wishlists, max_cards_per_wishlist')
+      .eq('user_id', user.id)
+      .maybeSingle();
+
+    if (quotaError) {
+      console.error(
+        `[import-wishlist] Failed to load quota for user ${user.id}: ${quotaError.message}`,
+      );
+      return new Response(JSON.stringify({ error: 'Failed to load user quota' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const maxWishlists = quotaRow?.max_wishlists ?? DEFAULT_MAX_WISHLISTS;
+    const maxCardsPerWishlist = quotaRow?.max_cards_per_wishlist ?? DEFAULT_MAX_CARDS_PER_WISHLIST;
+
     const { count, error: countError } = await supabaseAdmin
       .from('wishlists')
       .select('*', { count: 'exact', head: true })
@@ -145,10 +168,10 @@ Deno.serve(async (req) => {
       });
     }
 
-    if (count !== null && count >= 2) {
+    if (count !== null && count >= maxWishlists) {
       return new Response(
         JSON.stringify({
-          error: 'Maximum 2 wishlists allowed. Remove an existing wishlist to import a new one.',
+          error: `Maximum ${maxWishlists} wishlists allowed. Remove an existing wishlist to import a new one.`,
         }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
       );
@@ -200,6 +223,18 @@ Deno.serve(async (req) => {
     console.log(
       `[import-wishlist] Fetched wishlist "${wishlist.name}" (${wishlist.items.length} items) and ${expansionMap.size} expansions`,
     );
+
+    if (wishlist.items.length > maxCardsPerWishlist) {
+      console.warn(
+        `[import-wishlist] Wishlist ${wishlistId} has ${wishlist.items.length} cards, over quota ${maxCardsPerWishlist} for user ${user.id}`,
+      );
+      return new Response(
+        JSON.stringify({
+          error: `This wishlist has ${wishlist.items.length} cards; the limit is ${maxCardsPerWishlist} cards per wishlist.`,
+        }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
+      );
+    }
 
     // 5d. Group items by expansion_code, resolve to expansion_id
     const itemsByExpansion = new Map<string, WishlistItem[]>();
