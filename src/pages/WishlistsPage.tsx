@@ -10,11 +10,20 @@ type Wishlist = {
   created_at: string;
 };
 
+type Quota = {
+  max_wishlists: number;
+  max_cards_per_wishlist: number;
+};
+
 const CONFIRM_TIMEOUT_MS = 4000;
+
+// Fallback when the user has no user_quotas row (mirrors the column defaults)
+const DEFAULT_QUOTA: Quota = { max_wishlists: 2, max_cards_per_wishlist: 50 };
 
 export function WishlistsPage() {
   const [wishlists, setWishlists] = useState<Wishlist[]>([]);
   const [cardCounts, setCardCounts] = useState<Record<string, number>>({});
+  const [quota, setQuota] = useState<Quota>(DEFAULT_QUOTA);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
@@ -23,14 +32,18 @@ export function WishlistsPage() {
 
   const fetchWishlists = useCallback(async () => {
     setError(null);
-    const [{ data: lists, error: listError }, { data: cards, error: cardError }] =
-      await Promise.all([
-        supabase
-          .from('wishlists')
-          .select('id, cardtrader_wishlist_id, name, last_synced_at, created_at')
-          .order('created_at', { ascending: true }),
-        supabase.from('monitored_cards').select('wishlist_id'),
-      ]);
+    const [
+      { data: lists, error: listError },
+      { data: cards, error: cardError },
+      { data: quotaRow },
+    ] = await Promise.all([
+      supabase
+        .from('wishlists')
+        .select('id, cardtrader_wishlist_id, name, last_synced_at, created_at')
+        .order('created_at', { ascending: true }),
+      supabase.from('monitored_cards').select('wishlist_id'),
+      supabase.from('user_quotas').select('max_wishlists, max_cards_per_wishlist').maybeSingle(),
+    ]);
 
     if (listError) {
       setError(listError.message);
@@ -47,6 +60,7 @@ export function WishlistsPage() {
 
     setWishlists(lists ?? []);
     setCardCounts(counts);
+    setQuota(quotaRow ?? DEFAULT_QUOTA);
     setLoading(false);
   }, []);
 
@@ -124,6 +138,8 @@ export function WishlistsPage() {
     );
   }
 
+  const atWishlistLimit = wishlists.length >= quota.max_wishlists;
+
   if (wishlists.length === 0) {
     return <ImportWishlistForm onImportComplete={fetchWishlists} />;
   }
@@ -131,12 +147,24 @@ export function WishlistsPage() {
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 lg:px-8">
       <div className="mb-6">
-        <ImportWishlistForm onImportComplete={fetchWishlists} compact />
+        {atWishlistLimit ? (
+          <p className="text-sm text-slate-400">
+            You've reached your limit of {quota.max_wishlists} wishlists. Remove one to import
+            another.
+          </p>
+        ) : (
+          <ImportWishlistForm onImportComplete={fetchWishlists} compact />
+        )}
       </div>
 
       {error && <p className="mb-4 text-sm text-red-500">{error}</p>}
 
-      <h1 className="mb-3 text-lg font-semibold text-slate-100">Your wishlists</h1>
+      <div className="mb-3 flex items-baseline justify-between">
+        <h1 className="text-lg font-semibold text-slate-100">Your wishlists</h1>
+        <span className="text-xs text-slate-400">
+          {wishlists.length} of {quota.max_wishlists} used
+        </span>
+      </div>
       <ul className="flex flex-col gap-2">
         {wishlists.map((w) => {
           const isPending = pendingDeleteId === w.id;
@@ -173,7 +201,7 @@ export function WishlistsPage() {
                   </svg>
                 </a>
                 <p className="mt-0.5 text-xs text-slate-400">
-                  {cardCount} {cardCount === 1 ? 'card' : 'cards'} · last synced {lastSynced}
+                  {cardCount} / {quota.max_cards_per_wishlist} cards · last synced {lastSynced}
                 </p>
               </div>
 
