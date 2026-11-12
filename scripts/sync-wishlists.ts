@@ -10,6 +10,9 @@ import { DRY_RUN, dumpJson, getScope } from './lib/debug.ts';
 
 const CARDTRADER_API_BASE = 'https://api.cardtrader.com/api/v2';
 
+// Fallback when the user has no user_quotas row (mirrors the column default)
+const DEFAULT_MAX_CARDS_PER_WISHLIST = 50;
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -171,10 +174,19 @@ async function syncWishlist(
   supabase: SupabaseClient,
   apiToken: string,
   wishlist: WishlistRow,
+  maxCards: number,
 ): Promise<SyncResult> {
   // 1. Fetch current wishlist from CardTrader API
   const ctWishlist = await fetchWishlist(apiToken, String(wishlist.cardtrader_wishlist_id));
   dumpJson(`wishlist-${wishlist.cardtrader_wishlist_id}-ct-response`, ctWishlist);
+
+  // Apply card quota: items beyond the limit are ignored (and dropped from DB if present)
+  const ctItems = ctWishlist.items.slice(0, maxCards);
+  if (ctWishlist.items.length > maxCards) {
+    console.warn(
+      `Wishlist "${wishlist.name}" has ${ctWishlist.items.length} cards, over quota ${maxCards}: ignoring ${ctWishlist.items.length - maxCards}`,
+    );
+  }
 
   // 2. Get current DB cards for this wishlist
   const { data: dbCardRows, error: dbError } = await supabase
@@ -206,7 +218,7 @@ async function syncWishlist(
 
   // Group wishlist items by expansion_code
   const itemsByExpansion = new Map<string, WishlistItem[]>();
-  for (const item of ctWishlist.items) {
+  for (const item of ctItems) {
     const code = item.expansion_code;
     if (!itemsByExpansion.has(code)) {
       itemsByExpansion.set(code, []);
@@ -299,7 +311,7 @@ async function syncWishlist(
   // Build resolvedItems map: blueprint_id -> { item, blueprint, expansionName }
   const resolvedItems = new Map<number, ResolvedItem>();
 
-  for (const item of ctWishlist.items) {
+  for (const item of ctItems) {
     const expansion = expansionMap.get(item.expansion_code);
     if (!expansion) continue;
 
@@ -500,6 +512,21 @@ export async function main(): Promise<void> {
     console.log(`Scoped to ${scopedWishlists.length} wishlist(s)`);
   }
 
+  // Load per-user card quotas
+  const { data: quotaRows, error: quotasError } = await supabase
+    .from('user_quotas')
+    .select('user_id, max_cards_per_wishlist');
+
+  if (quotasError) {
+    console.error('Failed to query user quotas:', quotasError.message);
+    process.exit(1);
+  }
+
+  const maxCardsByUser = new Map<string, number>();
+  for (const row of quotaRows ?? []) {
+    maxCardsByUser.set(row.user_id, row.max_cards_per_wishlist);
+  }
+
   // 2. Group wishlists by user_id
   const wishlistsByUser = new Map<string, WishlistRow[]>();
   for (const wl of scopedWishlists) {
@@ -531,7 +558,12 @@ export async function main(): Promise<void> {
 
       // Sync each wishlist for this user
       for (const wishlist of userWishlists) {
-        const result = await syncWishlist(supabase, apiToken, wishlist);
+        const result = await syncWishlist(
+          supabase,
+          apiToken,
+          wishlist,
+          maxCardsByUser.get(userId) ?? DEFAULT_MAX_CARDS_PER_WISHLIST,
+        );
         totalAdded += result.added;
         totalRemoved += result.removed;
         totalUpdated += result.updated;
